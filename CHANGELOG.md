@@ -3,6 +3,12 @@
 All notable changes to the Elementor Taxonomy Loop Widget are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## 2.0.2
+
+**Fixed**
+
+* Updates: the plugin's **View details → Changelog** under Dashboard → Updates now shows release notes cleanly: a bullet that wraps over several lines stays one bullet instead of breaking at every line end, and GitHub's auto-generated "What's Changed" / "Full Changelog" footer is no longer appended to releases or shown there.
+
 ## 2.0.1
 
 **Fixed**
