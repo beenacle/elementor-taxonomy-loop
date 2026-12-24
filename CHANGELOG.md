@@ -3,6 +3,12 @@
 All notable changes to the Elementor Taxonomy Loop Widget are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## 2.1.1
+
+**Fixed**
+
+* Images inside a card's Off-Canvas panel load when the panel is first opened. Lazy loading took them for visible ones, so they all loaded with the page and brought the card's own images with them.
+
 ## 2.1.0
 
 **Added**

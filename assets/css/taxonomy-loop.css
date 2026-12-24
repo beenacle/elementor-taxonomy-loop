@@ -73,6 +73,15 @@
 }
 
 /*
+ * Images in a card's Off-Canvas panel wait until the panel is first opened. A closed
+ * panel sits, invisible, over the top of the page, so lazy loading takes its images for
+ * visible ones and loads them all. Elementor drops the data attribute on first opening.
+ */
+.e-taxonomy-loop .e-off-canvas[aria-hidden="true"][data-delay-child-handlers] img {
+	display: none;
+}
+
+/*
  * Placeholder cards. The script measures a card that is already on the page and sets
  * the custom properties; the values here are what shows when there is none to measure.
  */
