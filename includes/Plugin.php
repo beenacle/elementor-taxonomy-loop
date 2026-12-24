@@ -131,6 +131,9 @@ final class Plugin {
 		add_action( 'elementor/frontend/after_register_styles', array( $this, 'register_styles' ) );
 		add_action( 'elementor/frontend/after_register_scripts', array( $this, 'register_scripts' ) );
 
+		add_action( 'rest_api_init', array( Rest_Handler::class, 'register_routes' ) );
+		add_action( 'elementor/core/files/clear_cache', array( Taxonomy_Loop::class, 'forget_stored_terms' ) );
+
 		Ajax_Handler::register();
 	}
 
@@ -290,7 +293,13 @@ final class Plugin {
 				'ajaxUrl' => admin_url( 'admin-ajax.php' ),
 				'action'  => Ajax_Handler::ACTION,
 				'i18n'    => array(
-					'error' => esc_html__( 'Unable to load posts for this term.', 'elementor-taxonomy-loop' ),
+					'error'       => __( 'Unable to load posts for this term.', 'elementor-taxonomy-loop' ),
+					'retry'       => __( 'Try again', 'elementor-taxonomy-loop' ),
+					'loading'     => __( 'Loading…', 'elementor-taxonomy-loop' ),
+					/* translators: %s: term title. */
+					'loadingTerm' => __( 'Loading %s', 'elementor-taxonomy-loop' ),
+					/* translators: %s: term title. */
+					'loadedTerm'  => __( '%s loaded', 'elementor-taxonomy-loop' ),
 				),
 			)
 		);

@@ -8,6 +8,7 @@
 namespace Beenacle\ElementorTaxonomyLoop\Widgets;
 
 use Beenacle\ElementorTaxonomyLoop\Plugin as Addon;
+use Beenacle\ElementorTaxonomyLoop\Rest_Handler;
 use Elementor\Controls_Manager;
 use Elementor\Group_Control_Border;
 use Elementor\Group_Control_Typography;
@@ -57,6 +58,16 @@ class Taxonomy_Loop extends Widget_Base {
 	 * HTML tags the term title may be rendered with.
 	 */
 	const TITLE_TAG_WHITELIST = array( 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'div', 'p', 'span' );
+
+	/**
+	 * What a deferred term can show until it loads.
+	 */
+	const PLACEHOLDER_WHITELIST = array( 'text', 'cards' );
+
+	/**
+	 * Option holding a value that changes whenever every stored term must be dropped.
+	 */
+	const STORE_SALT_OPTION = 'elementor_taxonomy_loop_store_salt';
 
 	/**
 	 * Widget type name.
@@ -434,6 +445,38 @@ class Taxonomy_Loop extends Widget_Base {
 				'description' => esc_html__( 'Number of terms rendered server-side on first paint. The rest are fetched lazily when visible.', 'elementor-taxonomy-loop' ),
 				'condition'   => array(
 					'lazy_load' => 'yes',
+				),
+			)
+		);
+
+		$this->add_control(
+			'lazy_placeholder',
+			array(
+				'label'       => esc_html__( 'While Loading, Show', 'elementor-taxonomy-loop' ),
+				'type'        => Controls_Manager::SELECT,
+				'default'     => 'text',
+				'options'     => array(
+					'text'  => esc_html__( 'Loading text', 'elementor-taxonomy-loop' ),
+					'cards' => esc_html__( 'Placeholder cards', 'elementor-taxonomy-loop' ),
+				),
+				'description' => esc_html__( 'Placeholder cards take the shape and height of the real ones. Terms then load one at a time, and visitors who are not logged in get a stored copy that renews when a post or the loop template is saved.', 'elementor-taxonomy-loop' ),
+				'condition'   => array(
+					'lazy_load' => 'yes',
+				),
+			)
+		);
+
+		$this->add_control(
+			'lazy_placeholder_color',
+			array(
+				'label'     => esc_html__( 'Placeholder Color', 'elementor-taxonomy-loop' ),
+				'type'      => Controls_Manager::COLOR,
+				'selectors' => array(
+					'{{WRAPPER}} .e-taxonomy-loop' => '--taxonomy-loop-placeholder-color: {{VALUE}};',
+				),
+				'condition' => array(
+					'lazy_load'        => 'yes',
+					'lazy_placeholder' => 'cards',
 				),
 			)
 		);
@@ -966,26 +1009,33 @@ class Taxonomy_Loop extends Widget_Base {
 					'data-taxonomy-loop-lazy' => '1',
 					'data-post-id'            => (string) $this->get_document_id(),
 					'data-element-id'         => $this->get_id(),
+					'data-placeholder'        => $config['placeholder'],
 				)
 			);
 			$this->prepare_lazy_assets();
 		}
 
-		$eager_term_ids = array();
+		// Placeholder cards need every term's post count up front; plain text does not.
+		$needs_all_ids  = ! $is_lazy || 'cards' === $config['placeholder'];
+		$query_term_ids = array();
 
 		foreach ( array_values( $terms ) as $index => $term ) {
-			if ( ! $is_lazy || $index < $config['eager_count'] ) {
-				$eager_term_ids[] = (int) $term->term_id;
+			if ( $needs_all_ids || $index < $config['eager_count'] ) {
+				$query_term_ids[] = (int) $term->term_id;
 			}
 		}
 
-		$posts_by_term = empty( $eager_term_ids )
+		$posts_by_term = empty( $query_term_ids )
 			? array()
-			: $this->fetch_post_ids_grouped_by_term( $config, $eager_term_ids );
+			: $this->fetch_post_ids_grouped_by_term( $config, $query_term_ids );
 
 		echo '<div ';
 		$this->print_render_attribute_string( 'container' );
 		echo '>';
+
+		if ( $is_lazy ) {
+			echo '<div class="taxonomy-loop-status elementor-screen-only" role="status"></div>';
+		}
 
 		foreach ( array_values( $terms ) as $index => $term ) {
 			$term_id = (int) $term->term_id;
@@ -994,7 +1044,11 @@ class Taxonomy_Loop extends Widget_Base {
 
 			$this->print_term_header( $term, $settings );
 
-			if ( $is_lazy && $index >= $config['eager_count'] ) {
+			$is_deferred = $is_lazy && $index >= $config['eager_count'];
+
+			if ( $is_deferred && 'cards' === $config['placeholder'] && ! empty( $posts_by_term[ $term_id ] ) ) {
+				$this->print_card_stub( $term_id, $posts_by_term[ $term_id ], $config );
+			} elseif ( $is_deferred && 'cards' !== $config['placeholder'] ) {
 				$this->print_lazy_stub( $term_id );
 			} else {
 				echo '<div class="posts-list">';
@@ -1049,8 +1103,135 @@ class Taxonomy_Loop extends Widget_Base {
 		}
 
 		$posts_by_term = $this->fetch_post_ids_grouped_by_term( $config, array( $term_id ) );
+		$post_ids      = $posts_by_term[ $term_id ] ?? array();
 
-		return $this->render_loop_grid_html( $posts_by_term[ $term_id ] ?? array(), $config );
+		if ( ! $this->is_storable( $config ) ) {
+			return $this->render_loop_grid_html( $post_ids, $config );
+		}
+
+		return $this->get_stored_term_html( $term_id, $post_ids, $config );
+	}
+
+	/**
+	 * Drop every stored term, by changing a value all of their versions include.
+	 *
+	 * Runs when Elementor's generated files are cleared (Elementor > Tools, or
+	 * `wp elementor flush-css`).
+	 *
+	 * @return void
+	 */
+	public static function forget_stored_terms() {
+		update_option( self::STORE_SALT_OPTION, (string) microtime( true ), false );
+	}
+
+	/**
+	 * Whether this request may use, and leave behind, a stored copy of a term.
+	 *
+	 * Limited to the opt-in placeholder mode and to visitors who are not logged in,
+	 * so nobody is ever served markup rendered for someone else's permissions.
+	 *
+	 * @param array<string,mixed> $config Normalised config.
+	 * @return bool
+	 */
+	private function is_storable( array $config ) {
+		return 'cards' === $config['placeholder'] && 'rand' !== $config['post_orderby'] && ! is_user_logged_in();
+	}
+
+	/**
+	 * Return a term's markup from the store, rendering it when missing or outdated.
+	 *
+	 * @param int                 $term_id  Term to render.
+	 * @param int[]               $post_ids Ordered posts of the term.
+	 * @param array<string,mixed> $config   Normalised config.
+	 * @return string
+	 */
+	private function get_stored_term_html( $term_id, array $post_ids, array $config ) {
+		/**
+		 * Filters how long a rendered term is stored, in seconds. 0 turns storing off.
+		 *
+		 * @since 2.1.0
+		 *
+		 * @param int           $ttl     Lifetime in seconds.
+		 * @param int           $term_id The term being rendered.
+		 * @param Taxonomy_Loop $widget  The widget instance.
+		 */
+		$ttl = (int) apply_filters( 'elementor_taxonomy_loop_store_ttl', DAY_IN_SECONDS, $term_id, $this );
+
+		if ( $ttl <= 0 || ! function_exists( 'gzencode' ) ) {
+			return $this->render_loop_grid_html( $post_ids, $config );
+		}
+
+		// One entry per term, holding its version, so outdated copies never pile up.
+		$key     = 'etl_term_' . md5( $this->get_id() . '|' . $term_id );
+		$version = $this->get_content_version( $post_ids, $config );
+		$stored  = get_transient( $key );
+
+		if ( is_array( $stored ) && ( $stored['version'] ?? '' ) === $version ) {
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Compressed bytes do not survive a text column.
+			$html = gzdecode( (string) base64_decode( (string) $stored['html'] ) );
+
+			if ( is_string( $html ) && '' !== $html ) {
+				return $html;
+			}
+		}
+
+		$html = $this->render_loop_grid_html( $post_ids, $config );
+
+		// Never keep an error or an empty result.
+		if ( false !== strpos( $html, 'e-loop-item' ) ) {
+			set_transient(
+				$key,
+				array(
+					'version' => $version,
+					// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Compressed bytes do not survive a text column.
+					'html'    => base64_encode( (string) gzencode( $html ) ),
+				),
+				$ttl
+			);
+		}
+
+		return $html;
+	}
+
+	/**
+	 * Fingerprint of everything a term's markup is built from.
+	 *
+	 * @param int[]               $post_ids Ordered posts of the term.
+	 * @param array<string,mixed> $config   Normalised config.
+	 * @return string
+	 */
+	private function get_content_version( array $post_ids, array $config ) {
+		global $wpdb;
+
+		$ids = array_map( 'absint', array_merge( $post_ids, array( $config['skin'] ) ) );
+
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- One light read instead of loading every post; the placeholders are generated.
+		$modified = $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT MAX(post_modified_gmt) FROM {$wpdb->posts} WHERE ID IN (" . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ')',
+				$ids
+			)
+		);
+		// phpcs:enable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare
+
+		return substr(
+			md5(
+				(string) wp_json_encode(
+					array(
+						ELEMENTOR_TAXONOMY_LOOP_VERSION,
+						ELEMENTOR_VERSION,
+						ELEMENTOR_PRO_VERSION,
+						get_locale(),
+						get_option( self::STORE_SALT_OPTION, '' ),
+						$config,
+						$post_ids,
+						$modified,
+					)
+				)
+			),
+			0,
+			12
+		);
 	}
 
 	/**
@@ -1101,6 +1282,7 @@ class Taxonomy_Loop extends Widget_Base {
 			'equal_height'   => 'yes' === ( $settings['equal_height'] ?? '' ) ? 'yes' : '',
 			'lazy_load'      => 'yes' === ( $settings['lazy_load'] ?? 'no' ),
 			'eager_count'    => max( 1, (int) ( $settings['eager_terms_count'] ?? 2 ) ),
+			'placeholder'    => $this->sanitize_choice( $settings['lazy_placeholder'] ?? 'text', self::PLACEHOLDER_WHITELIST, 'text' ),
 		);
 	}
 
@@ -1158,7 +1340,9 @@ class Taxonomy_Loop extends Widget_Base {
 	 *
 	 * `get_settings_for_display()` fills defaults for registered controls, so the
 	 * current `hide_empty` key is never null and a `??` fallback would never reach
-	 * the legacy value. The raw saved data is the only place it survives.
+	 * the legacy value. The raw saved data is the only place it survives. Documents
+	 * re-saved since then carry both keys, and there the current one has to win or
+	 * the toggle in the panel would do nothing.
 	 *
 	 * @param array<string,mixed> $settings Display settings.
 	 * @return bool
@@ -1166,7 +1350,7 @@ class Taxonomy_Loop extends Widget_Base {
 	private function should_hide_empty_terms( array $settings ) {
 		$raw = $this->get_data( 'settings' );
 
-		if ( is_array( $raw ) && isset( $raw['show_empty'] ) ) {
+		if ( is_array( $raw ) && isset( $raw['show_empty'] ) && ! isset( $raw['hide_empty'] ) ) {
 			return 'yes' === $raw['show_empty'];
 		}
 
@@ -1265,6 +1449,37 @@ class Taxonomy_Loop extends Widget_Base {
 		printf(
 			'<div class="posts-list" data-taxonomy-loop-stub="1" data-term-id="%d" aria-busy="true"><p class="taxonomy-loop-loading">%s</p></div>',
 			(int) $term_id,
+			esc_html__( 'Loading…', 'elementor-taxonomy-loop' )
+		);
+	}
+
+	/**
+	 * Print the stub for a term that shows placeholder cards until it loads.
+	 *
+	 * The script draws the cards, because their shape comes from a real card on the
+	 * page. When the term's markup is the same for every visitor, the stub also carries
+	 * an address that page caches can store.
+	 *
+	 * @param int                 $term_id  Term the stub stands in for.
+	 * @param int[]               $post_ids Ordered posts of the term.
+	 * @param array<string,mixed> $config   Normalised config.
+	 * @return void
+	 */
+	private function print_card_stub( $term_id, array $post_ids, array $config ) {
+		$document_id = $this->get_document_id();
+		$source      = '';
+
+		if ( $this->is_storable( $config )
+			&& 'publish' === get_post_status( $document_id )
+			&& '' === (string) get_post_field( 'post_password', $document_id ) ) {
+			$source = Rest_Handler::get_url( $document_id, $this->get_id(), $term_id, $this->get_content_version( $post_ids, $config ) );
+		}
+
+		printf(
+			'<div class="posts-list" data-taxonomy-loop-stub="1" data-term-id="%1$d" data-count="%2$d"%3$s aria-busy="true"><p class="taxonomy-loop-loading">%4$s</p></div>',
+			(int) $term_id,
+			count( $post_ids ),
+			'' === $source ? '' : ' data-src="' . esc_url( $source ) . '"',
 			esc_html__( 'Loading…', 'elementor-taxonomy-loop' )
 		);
 	}

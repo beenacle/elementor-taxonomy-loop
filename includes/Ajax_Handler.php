@@ -10,6 +10,7 @@ namespace Beenacle\ElementorTaxonomyLoop;
 use Beenacle\ElementorTaxonomyLoop\Widgets\Taxonomy_Loop;
 use Elementor\Plugin as Elementor;
 use Elementor\Utils as Elementor_Utils;
+use WP_Error;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit; // Exit if accessed directly.
@@ -58,27 +59,46 @@ final class Ajax_Handler {
 			: '';
 		// phpcs:enable WordPress.Security.NonceVerification.Missing
 
-		if ( $post_id <= 0 || $term_id <= 0 || '' === $element_id ) {
-			self::fail( __( 'Invalid request.', 'elementor-taxonomy-loop' ), 400 );
+		$html = self::get_term_html( $post_id, $element_id, $term_id );
+
+		if ( is_wp_error( $html ) ) {
+			wp_send_json_error( array( 'message' => $html->get_error_message() ), $html->get_error_data()['status'] );
 		}
 
-		if ( 'publish' !== get_post_status( $post_id ) && ! current_user_can( 'read_post', $post_id ) ) {
-			self::fail( __( 'This content is not available.', 'elementor-taxonomy-loop' ), 403 );
+		wp_send_json_success( array( 'html' => $html ) );
+	}
+
+	/**
+	 * Check a request and render its term. Shared with the REST route.
+	 *
+	 * @param int    $post_id    Document the widget belongs to.
+	 * @param string $element_id Elementor element ID of the widget.
+	 * @param int    $term_id    Term to render.
+	 * @return string|WP_Error Markup, or an error whose data holds the HTTP status.
+	 */
+	public static function get_term_html( $post_id, $element_id, $term_id ) {
+		if ( $post_id <= 0 || $term_id <= 0 || '' === $element_id ) {
+			return self::error( __( 'Invalid request.', 'elementor-taxonomy-loop' ), 400 );
+		}
+
+		if ( ( 'publish' !== get_post_status( $post_id ) && ! current_user_can( 'read_post', $post_id ) )
+			|| post_password_required( $post_id ) ) {
+			return self::error( __( 'This content is not available.', 'elementor-taxonomy-loop' ), 403 );
 		}
 
 		$widget = self::get_widget_instance( $post_id, $element_id );
 
 		if ( null === $widget ) {
-			self::fail( __( 'Widget not found.', 'elementor-taxonomy-loop' ), 404 );
+			return self::error( __( 'Widget not found.', 'elementor-taxonomy-loop' ), 404 );
 		}
 
 		$html = $widget->render_lazy_term( $term_id );
 
 		if ( null === $html ) {
-			self::fail( __( 'This term is not available.', 'elementor-taxonomy-loop' ), 404 );
+			return self::error( __( 'This term is not available.', 'elementor-taxonomy-loop' ), 404 );
 		}
 
-		wp_send_json_success( array( 'html' => $html ) );
+		return $html;
 	}
 
 	/**
@@ -113,13 +133,13 @@ final class Ajax_Handler {
 	}
 
 	/**
-	 * Send a JSON error response and stop.
+	 * Build an error carrying its HTTP status.
 	 *
 	 * @param string $message Human-readable reason.
 	 * @param int    $status  HTTP status code.
-	 * @return void
+	 * @return WP_Error
 	 */
-	private static function fail( $message, $status ) {
-		wp_send_json_error( array( 'message' => $message ), $status );
+	private static function error( $message, $status ) {
+		return new WP_Error( 'elementor_taxonomy_loop_unavailable', $message, array( 'status' => $status ) );
 	}
 }

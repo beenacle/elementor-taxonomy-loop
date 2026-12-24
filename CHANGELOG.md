@@ -3,6 +3,21 @@
 All notable changes to the Elementor Taxonomy Loop Widget are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## 2.1.0
+
+**Added**
+
+* Lazy loading: **While Loading, Show → Placeholder cards**. A deferred term shows one placeholder per post, drawn from the shape of a card already on the page, so the page keeps its length and hardly moves when the posts arrive. Comes with a color control, and stops pulsing for visitors who prefer reduced motion. Off by default.
+* With placeholder cards on, terms load one at a time as visitors reach them, from an address page caches can store. Visitors who are not logged in get a stored copy of each term (one day; filter `elementor_taxonomy_loop_store_ttl`) that renews when a post or the loop template is saved, when the order changes, or when Elementor's files are cleared.
+* A term that fails to load now offers **Try again** instead of staying broken until the page is reloaded.
+* Screen readers are told when a term is loading and when it has loaded.
+
+**Fixed**
+
+* **Hide Empty Terms** could not be switched off on widgets first saved before 1.1: the old setting kept winning over the switch.
+* Lazy-loaded terms of a password-protected page could be requested without the password.
+* Containers in lazy-loaded cards now get their Elementor handlers and background images, not only the widgets inside them.
+
 ## 2.0.2
 
 **Fixed**

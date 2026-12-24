@@ -2,7 +2,7 @@
 
 [![Latest release](https://img.shields.io/github/v/release/beenacle/elementor-taxonomy-loop?label=release)](https://github.com/beenacle/elementor-taxonomy-loop/releases)
 [![License: GPL v2+](https://img.shields.io/badge/license-GPL--2.0--or--later-blue.svg)](https://www.gnu.org/licenses/gpl-2.0.html)
-[![WordPress](https://img.shields.io/badge/WordPress-6.0%20–%207.0-21759b.svg)](https://wordpress.org/)
+[![WordPress](https://img.shields.io/badge/WordPress-6.0%20–%207.2-21759b.svg)](https://wordpress.org/)
 [![Elementor Pro](https://img.shields.io/badge/Elementor%20Pro-3.25%20–%204.2-92003b.svg)](https://elementor.com/pro/)
 [![PHP](https://img.shields.io/badge/PHP-7.4%20–%208.4-777bb4.svg)](https://www.php.net/)
 
@@ -87,10 +87,10 @@ that's this plugin.
 
 | | Minimum | Tested up to |
 | --- | --- | --- |
-| WordPress | 6.0 | 7.0 |
+| WordPress | 6.0 | 7.2 |
 | PHP | 7.4 | 8.4 |
-| Elementor | 3.25 | 4.2.2 |
-| Elementor Pro | 3.25 | 4.2.2 |
+| Elementor | 3.25 | 4.4.4 |
+| Elementor Pro | 3.25 | 4.4.4 |
 
 Elementor Pro is a hard dependency — the widget renders Pro's Loop Grid, so it only
 registers when Pro is active. If a requirement is missing you get one clear admin
@@ -170,6 +170,8 @@ categories, and custom taxonomies on custom post types.
 | **Posts Per Term** | Max posts per term. Default `6`; `-1` for all. |
 | **Lazy Load Terms** | Off by default. On: only the first *N* terms render server-side, the rest load as they scroll into view. |
 | **Eager-Rendered Terms** | How many terms render on first paint. Default `2`, minimum `1`. |
+| **While Loading, Show** | A line of loading text (default), or placeholder cards in the shape of the real ones. |
+| **Placeholder Color** | Color of the placeholder cards. |
 | **Title HTML Tag** | `h1`–`h6`, `div`, `p` or `span` for the term title. Default `h2`. |
 | **Title Prefix / Suffix** | Plain text wrapped around each term name. |
 
@@ -254,9 +256,24 @@ server-side from the widget's saved settings, and the endpoint will only render 
 that widget actually defers. That means it stays correct behind full-page caching, where
 a cached nonce would have gone stale and broken every deferred term.
 
+### Placeholder cards
+
+Set **While Loading, Show** to **Placeholder cards** and a deferred term reserves its full
+height with one placeholder per post. The loader draws them from the images and lines of
+text of a card already on the page, so they match any loop template and every breakpoint.
+Terms then load one at a time, as visitors reach them.
+
+In this mode visitors who are not logged in get a stored copy of each term from
+`/wp-json/elementor-taxonomy-loop/v1/term/…`, an address without a query string that page
+caches can keep. A copy lasts a day and renews when one of its posts or the loop template
+is saved, when the order changes, or when Elementor's files are cleared. A change that
+touches none of these, such as a plugin writing a price or stock level straight to post
+meta, shows up when the copy expires. Shorten that with
+`elementor_taxonomy_loop_store_ttl`, or return `0` to switch storing off.
+
 ## Developer reference
 
-Three filters, no forking required.
+Four filters, no forking required.
 
 ```php
 // Narrow, extend, or re-sort the term query.
@@ -276,6 +293,11 @@ add_filter( 'elementor_taxonomy_loop_lazy_style_handles', function ( $handles ) 
 	$handles[] = 'my-loop-card-styles';
 	return $handles;
 }, 10, 1 );
+
+// How long a rendered term is stored in placeholder-card mode. 0 turns it off.
+add_filter( 'elementor_taxonomy_loop_store_ttl', function ( $ttl, $term_id, $widget ) {
+	return HOUR_IN_SECONDS;
+}, 10, 3 );
 ```
 
 Both query filters reset `fields` afterwards — the widget needs whole term objects and
@@ -286,6 +308,7 @@ Other integration points:
 - Widget type name: `taxonomy_loop` (stable — saved documents depend on it).
 - Stylesheet handle: `taxonomy-loop-style`. Script handle: `elementor-taxonomy-loop-lazy`.
 - AJAX action: `elementor_taxonomy_loop_render_term` (`wp_ajax_` and `wp_ajax_nopriv_`).
+- REST route: `elementor-taxonomy-loop/v1/term/{post}/{element}/{term}/{version}` (GET).
 - Namespace: `Beenacle\ElementorTaxonomyLoop\` autoloaded from `includes/`.
 
 ## FAQ
