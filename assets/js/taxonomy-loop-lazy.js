@@ -294,7 +294,9 @@
 			return;
 		}
 
-		var elements = container.querySelectorAll( '.elementor-element' );
+		// Not the Loop Grid itself: its handler downloads every image in it to prepare for
+		// masonry, which these grids never use, and that defeats lazy loading.
+		var elements = container.querySelectorAll( '.elementor-element:not(.posts-list > .elementor-widget-loop-grid)' );
 
 		function run( start ) {
 			var end = Math.min( start + INIT_BATCH, elements.length );

@@ -8,6 +8,7 @@ This project follows [Semantic Versioning](https://semver.org/).
 **Fixed**
 
 * Images inside a card's Off-Canvas panel load when the panel is first opened. Lazy loading took them for visible ones, so they all loaded with the page and brought the card's own images with them.
+* Images in terms that load later now wait until they are scrolled to. Elementor's Loop Grid script, started on each new term, downloaded all of them at once.
 
 ## 2.1.0
 
